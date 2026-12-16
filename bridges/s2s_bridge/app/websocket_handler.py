@@ -380,9 +380,11 @@ class WebSocketHandler:
             client_ip = self.extract_client_id(websocket)
             logger.info(f"🔗 New WebSocket connection from IP: {client_ip}")
             if is_replacement:
-                # The previous socket's disconnect event will fire shortly —
-                # the stale-socket guard below ignores it. Reuse the live
-                # OpenAI session instead of resetting it mid-conversation.
+                # The previous socket's teardown does not reset the session:
+                # the evicting transport suppresses its disconnect notification
+                # during the eviction gap, and a notification that arrives after
+                # this socket is installed takes the stale-socket guard below.
+                # Reuse the live OpenAI session instead of resetting it.
                 logger.info("♻️ Connection replaced an existing client — keeping session")
                 return
             # Use "server" as the logical client_id — pipecat only allows
