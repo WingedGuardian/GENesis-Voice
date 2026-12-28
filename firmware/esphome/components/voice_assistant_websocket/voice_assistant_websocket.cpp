@@ -539,12 +539,11 @@ void VoiceAssistantWebSocket::on_microphone_data_(const std::vector<uint8_t> &da
   // Block microphone audio if bot is currently speaking — unless
   // full-duplex mode is enabled (experimental open-mic barge-in).
   //
-  // AEC experiment (2026-06-09): XMOS hardware AEC partially works
-  // (first ~7s clean) but is not robust — Voice PE lacks the I2S
-  // reference trace for proper hardware AEC, and the old threshold
-  // server_vad (0.5) triggered on residual echo + ambient noise,
-  // causing an interrupt cascade. Re-testing under SemanticTurnDetection
-  // + near_field noise reduction via the Full Duplex Mode switch.
+  // The XMOS chip cancels speaker echo using the I2S playback reference, but its
+  // AGC stage (channel 0, the default source below) runs after the AEC and
+  // amplifies the residual echo (upstream voice-pe issue #524), so with full
+  // duplex on the server still hears the bot. The Conversation mic select can switch the
+  // uplink to the NS stage (channel 1), which has no auto gain.
   if (!this->full_duplex_ && this->is_bot_speaking()) {
     return;  // Don't send microphone audio while bot is speaking
   }
@@ -563,11 +562,21 @@ void VoiceAssistantWebSocket::on_microphone_data_(const std::vector<uint8_t> &da
   const int32_t *stereo_32bit = reinterpret_cast<const int32_t *>(data.data());
   int16_t *mono_16bit = this->mono_buffer_.data();
   
+  // Channel 0 is the AGC stage (shift 0: the top 16 bits, as before). Channel 1 is
+  // the NS stage, taken with a fixed gain and saturated instead of wrapping.
+  const uint8_t mic_mode = this->conversation_mic_mode_.load(std::memory_order_relaxed);
+  const size_t channel = mic_mode ? 1 : 0;
+  const uint8_t gain_shift = mic_mode ? mic_mode - 1 : 0;
   for (size_t i = 0; i < stereo_32bit_samples; i++) {
-    int32_t left_sample = stereo_32bit[i * 2];
-    mono_16bit[i] = static_cast<int16_t>((left_sample >> 16));
+    int32_t sample = stereo_32bit[i * 2 + channel] >> (16 - gain_shift);
+    if (sample > INT16_MAX) {
+      sample = INT16_MAX;
+    } else if (sample < INT16_MIN) {
+      sample = INT16_MIN;
+    }
+    mono_16bit[i] = static_cast<int16_t>(sample);
   }
-  
+
   // Resample from 16kHz to 24kHz (1.5x upsampling)
   size_t resampled_24khz_samples = (mono_16khz_samples * INPUT_SAMPLE_RATE) / MICROPHONE_SAMPLE_RATE;
   if (this->resampled_buffer_.size() < resampled_24khz_samples) {
