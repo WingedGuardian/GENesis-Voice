@@ -12,6 +12,8 @@
 #include "freertos/semphr.h"
 #include "esp_system.h"
 #endif
+#include <atomic>
+#include <cstdint>
 #include <string>
 #include <vector>
 #include <queue>
@@ -52,6 +54,17 @@ class VoiceAssistantWebSocket : public Component {
   // relies on server-side semantic VAD + noise reduction to reject echo).
   void set_full_duplex(bool enabled) { this->full_duplex_ = enabled; }
   bool is_full_duplex() const { return this->full_duplex_; }
+
+  // Conversation mic source (set via the Conversation mic select). Default: XMOS
+  // channel 0, the AGC stage. Echo-cancelled: channel 1, the NS stage, which has
+  // no auto gain (AGC runs after the chip's AEC, so it amplifies whatever speaker
+  // echo the AEC left), and takes a fixed gain of 2^gain_shift (at most 16x).
+  // One atomic byte, so the mic task never sees a channel paired with the other
+  // setting's gain: 0 = AGC stage, n = NS stage with gain shift n - 1.
+  void set_conversation_mic(bool echo_cancelled, uint8_t gain_shift) {
+    this->conversation_mic_mode_.store(echo_cancelled ? 1 + (gain_shift > 4 ? 4 : gain_shift) : 0,
+                                       std::memory_order_relaxed);
+  }
 
   // Ambient mode: when enabled AND no conversation is active, stream mic audio
   // (16 kHz mono) to a SECOND WebSocket — the ambient bridge — for passive,
@@ -133,6 +146,7 @@ class VoiceAssistantWebSocket : public Component {
   Trigger<> bot_stopped_speaking_trigger_{};
   bool was_bot_speaking_{false};  // For edge detection in loop()
   bool full_duplex_{false};  // Open-mic barge-in (set via Full Duplex Mode switch)
+  std::atomic<uint8_t> conversation_mic_mode_{0};  // See set_conversation_mic()
   bool ambient_{false};      // Ambient capture mode (set via Ambient Mode switch)
   bool pending_ambient_connect_{false};     // serviced in loop() (network op off the lambda)
   bool pending_ambient_disconnect_{false};  // serviced in loop()

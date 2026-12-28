@@ -1710,7 +1710,7 @@ voice_kit:
   i2c_id: internal_i2c
   reset_pin: GPIO4
   channel_0_stage: AGC  # Enable Auto Gain Control on channel 0 (left microphone) - AEC is always active in hardware
-  channel_1_stage: NS  # Enable Auto Gain Control on channel 1 (right microphone) - AEC is always active in hardware
+  channel_1_stage: NS  # Noise suppression, no auto gain, on channel 1 (wake word; the Conversation mic select's echo-cancelled options)
   firmware:
     url: https://github.com/esphome/voice-kit-xmos-firmware/releases/download/v1.3.1/ffva_v1.3.1_upgrade.bin
     version: "1.3.1"
@@ -1766,6 +1766,36 @@ select:
           id(hey_genesis).set_probability_cutoff(212);   // 0.83 — highest sensitivity
         } else if (x == "Disabled") {
           id(hey_genesis).set_probability_cutoff(255);   // 1.0 — wake word OFF (effectively never fires)
+        }
+  # Conversation mic — which XMOS stage a voice session streams to the server.
+  # "Auto gain" is channel 0 (AGC), the behaviour before this select existed. The
+  # "Echo-cancelled" options are channel 1 (NS): no auto gain, so the speaker echo
+  # the chip already cancelled is not amplified back up; they differ only in the
+  # fixed gain applied. Ambient capture and the wake word are not affected.
+  # restore_value: your choice persists across reboots and OTA updates. It is stored
+  # by position, so only ever append options.
+  - platform: template
+    name: "Conversation mic"
+    id: conversation_mic
+    optimistic: true
+    initial_option: Auto gain
+    restore_value: true
+    entity_category: config
+    options:
+      - Auto gain
+      - Echo-cancelled 4x
+      - Echo-cancelled 8x
+      - Echo-cancelled 16x
+    on_value:
+      lambda: |-
+        if (x == "Echo-cancelled 4x") {
+          id(voice_assistant_ws).set_conversation_mic(true, 2);
+        } else if (x == "Echo-cancelled 8x") {
+          id(voice_assistant_ws).set_conversation_mic(true, 3);
+        } else if (x == "Echo-cancelled 16x") {
+          id(voice_assistant_ws).set_conversation_mic(true, 4);
+        } else {
+          id(voice_assistant_ws).set_conversation_mic(false, 0);
         }
 
 button:
